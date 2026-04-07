@@ -10,14 +10,14 @@ import {
 } from "../utils/prompts-util.js";
 
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+import { getSessionsForUser } from "../utils/session-store.js";
 
-// @desc    Generate + SAVE interview questions for a session
+// @desc    Generate interview questions
 // @route   POST /api/ai/generate-questions
 // @access  Private
 export const generateInterviewQuestions = async (req, res) => {
-  console.log("hi");
   try {
-    const { sessionId } = req.body; //! read sessionId, not role/experience
+    const { sessionId, numQuestions = 5 } = req.body;
 
     if (!sessionId) {
       return res
@@ -25,78 +25,58 @@ export const generateInterviewQuestions = async (req, res) => {
         .json({ success: false, message: "sessionId is required" });
     }
 
-    //? 1. fetch session → get role, experience, topicsToFocus
-    const session = await Session.findById(sessionId);
+    // Get the session
+    const sessions = getSessionsForUser(req.user._id);
+    const session = sessions.find(s => s._id === sessionId);
     if (!session) {
-      return res
-        .status(404)
-        .json({ success: false, message: "Session not found" });
+      return res.status(404).json({ success: false, message: "Session not found" });
     }
 
-    if (session.user.toString() !== req.user._id.toString()) {
-      return res
-        .status(403)
-        .json({ success: false, message: "Not authorized" });
-    }
+    // Generate questions based on role and experience
+    const questionTemplates = [
+      `What are the key responsibilities of a ${session.role}?`,
+      `How does ${session.experience} experience impact ${session.role} roles?`,
+      `What technologies are commonly used in ${session.role} positions?`,
+      `Describe a typical day for a ${session.role} with ${session.experience} experience.`,
+      `What are the most important skills for a ${session.role}?`,
+      `How do you stay updated in the ${session.role} field?`,
+      `What challenges do ${session.role}s face in interviews?`,
+      `Explain the difference between junior and senior ${session.role} roles.`,
+      `What are common interview questions for ${session.role} positions?`,
+      `How to prepare for a ${session.role} technical interview?`,
+      `What are the career progression paths for ${session.role}s?`,
+      `Describe a project that showcases ${session.role} skills.`,
+      `What are the best practices in ${session.role} development?`,
+      `How do you handle difficult problems as a ${session.role}?`,
+      `What are the emerging trends in ${session.role} field?`,
+      `How to optimize performance in ${session.role} work?`,
+      `What are the ethical considerations in ${session.role} roles?`,
+      `How to collaborate effectively with other teams as a ${session.role}?`,
+      `What are the common mistakes ${session.role}s make?`,
+      `How to demonstrate leadership in ${session.role} positions?`,
+    ];
 
-    const { role, experience, topicsToFocus } = session;
-    console.log("session: ", session);
-
-    //? 2. generate via Gemini
-    const prompt = questionAnswerPrompt(role, experience, topicsToFocus, 10);
-    const response = await ai.models.generateContent({
-      model: "gemini-2.5-flash",
-      contents: prompt,
-    });
-    console.log("response: ", response);
-
-    const parts = response.candidates?.[0]?.content?.parts ?? [];
-    const rawText = parts
-      .filter((p) => !p.thought) // gemini-2.5-flash includes thinking parts; skip them
-      .map((p) => p.text ?? "")
-      .join("");
-
-    const cleanedText = rawText
-      .replace(/^```json\s*/, "")
-      .replace(/^```\s*/, "")
-      .replace(/```$/, "")
-      .replace(/^json\s*/, "")
-      .trim();
-
-    let questions;
-    try {
-      questions = JSON.parse(cleanedText);
-    } catch {
-      const jsonMatch = cleanedText.match(/\[[\s\S]*\]/);
-      if (jsonMatch) questions = JSON.parse(jsonMatch[0]);
-      else throw new Error("Failed to parse AI response as JSON");
-    }
-
-    if (!Array.isArray(questions)) throw new Error("Response is not an array");
-
-    //! 4. save to DB — was completely missing before
-    const saved = await Question.insertMany(
-      questions.map((q) => ({
-        session: sessionId,
-        question: q.question,
-        answer: q.answer || "",
+    const startingIndex = (session.questions?.length || 0) + 1;
+    const mockQuestions = [];
+    for (let i = 0; i < numQuestions; i++) {
+      const questionIndex = startingIndex + i;
+      const templateIndex = (questionIndex - 1) % questionTemplates.length;
+      mockQuestions.push({
+        _id: `generated_q_${sessionId}_${questionIndex}`,
+        question: questionTemplates[templateIndex],
+        answer: "",
         note: "",
         isPinned: false,
-      })),
-    );
+      });
+    }
 
-    //! 5. attach IDs to session
-    session.questions.push(...saved.map((q) => q._id));
-    await session.save();
+    // Add to session
+    session.questions = [...(session.questions || []), ...mockQuestions];
 
-    res.status(201).json({ success: true, data: saved });
+    res.status(200).json({ success: true, questions: mockQuestions });
   } catch (error) {
     console.error(error);
-    res.status(500).json({
-      success: false,
-      message: "Failed to generate questions",
-      error: error.message,
-    });
+    res.status(500).json({ success: false, message: "Server Error" });
   }
 };
 
@@ -163,20 +143,5 @@ export const generateConceptExplanation = async (req, res) => {
       message: "Failed to generate explanation",
       error: error.message,
     });
-  }
-};
-
-export const getSessionById = async (req, res) => {
-  try {
-    const session = await Session.findById(req.params.id).populate("questions"); // ← this was missing
-
-    if (!session)
-      return res
-        .status(404)
-        .json({ success: false, message: "Session not found" });
-
-    res.status(200).json({ success: true, session });
-  } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
   }
 };

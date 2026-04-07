@@ -1,7 +1,7 @@
 import { AnimatePresence, motion } from "framer-motion";
 import { useCallback, useEffect, useState } from "react";
 import toast, { Toaster } from "react-hot-toast";
-import { useParams } from "react-router-dom";
+import { useParams, useNavigate } from "react-router-dom";
 
 import QAItem from "../components/QAItems";
 import EmptyState from "../components/EmptyState";
@@ -27,15 +27,26 @@ const parseError = (err) => {
 const InterviewPrep = () => {
   const { id } = useParams();
   const [questions, setQuestions] = useState([]);
+  const [session, setSession] = useState(null);
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
   const [fetchError, setFetchError] = useState(null);
+  const [numQuestions, setNumQuestions] = useState(5);
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    const token = localStorage.getItem("token");
+    if (!token) {
+      navigate("/login");
+    }
+  }, [navigate]);
 
   const fetchQuestions = useCallback(async () => {
     setLoading(true);
     setFetchError(null);
     try {
       const res = await axios.get(`${API_PATHS.SESSION.GET_ONE}/${id}`);
+      setSession(res.data.session);
       setQuestions(res.data.session.questions || []);
     } catch (err) {
       console.log(err.response);
@@ -45,12 +56,28 @@ const InterviewPrep = () => {
     }
   }, [id]);
 
+  const updateQuestion = async (questionId, updates) => {
+    try {
+      await axios.put(`${API_PATHS.SESSION.UPDATE_QUESTION}/${questionId}`, updates);
+      await fetchQuestions(); // Refresh questions
+      toast.success("Updated!");
+    } catch (err) {
+      toast.error(parseError(err));
+    }
+  };
+
   const generateQuestions = async () => {
+    if (!session) return;
     setGenerating(true);
     try {
-      await axios.post(API_PATHS.AI.GENERATE_QUESTIONS, { sessionId: id });
+      const res = await axios.post(API_PATHS.AI.GENERATE_QUESTIONS, {
+        sessionId: id,
+        numQuestions: numQuestions
+      });
+      if (res.data?.success) {
+        toast.success("Questions generated!");
+      }
       await fetchQuestions();
-      toast.success("Questions generated!");
     } catch (err) {
       toast.error(parseError(err));
     } finally {
@@ -88,11 +115,28 @@ const InterviewPrep = () => {
             )}
           </div>
 
-          <GenerateButton
-            onClick={generateQuestions}
-            generating={generating}
-            loading={loading}
-          />
+          <div className="flex items-center gap-4">
+            <div className="flex items-center gap-2">
+              <label htmlFor="numQuestions" className="text-sm text-slate-600">
+                Number of questions:
+              </label>
+              <input
+                id="numQuestions"
+                type="number"
+                min="1"
+                max="20"
+                value={numQuestions}
+                onChange={(e) => setNumQuestions(parseInt(e.target.value) || 1)}
+                className="w-16 px-2 py-1 border border-slate-300 rounded text-center text-sm"
+                disabled={generating}
+              />
+            </div>
+            <GenerateButton
+              onClick={generateQuestions}
+              generating={generating}
+              loading={loading}
+            />
+          </div>
         </div>
 
         {/* ── Divider ── */}
@@ -119,7 +163,7 @@ const InterviewPrep = () => {
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ duration: 0.2, delay: i * 0.05 }}
                 >
-                  <QAItem item={q} />
+                  <QAItem item={q} onUpdate={updateQuestion} />
                 </motion.div>
               ))}
             </div>

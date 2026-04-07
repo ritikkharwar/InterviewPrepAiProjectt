@@ -7,28 +7,47 @@ const Dashboard = () => {
   const [sessions, setSessions] = useState([]);
   const [role, setRole] = useState("");
   const [experience, setExperience] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
   const navigate = useNavigate();
 
+  useEffect(() => {
+    const token = localStorage.getItem("token");
+    if (!token) {
+      navigate("/login");
+    }
+  }, [navigate]);
+
   const fetchSessions = async () => {
+    setError("");
     try {
       const res = await axiosInstance.get(API_PATHS.SESSION.GET_ALL);
-      setSessions(res.data.sessions);
+      console.log("fetchSessions response", res.data);
+      setSessions(res.data.sessions || []);
     } catch (error) {
-      console.log(error.response);
+      console.error("fetchSessions error", error);
+      setError(error.response?.data?.message || error.message || "Unable to load sessions");
     }
   };
 
   const createSession = async () => {
     if (!role || !experience) return alert("Fill all fields");
 
+    setLoading(true);
+    setError("");
+    console.log("createSession payload", { role, experience });
     try {
-      await axios.post(API_PATHS.SESSION.CREATE, {
+      const res = await axiosInstance.post(API_PATHS.SESSION.CREATE, {
         role,
         experience,
-        questions: [],
       });
+      console.log("createSession response", res.data);
     } catch (error) {
-      console.log(error.response);
+      console.error("createSession error", error);
+      setError(error.response?.data?.message || error.message || "Unable to create session");
+      alert(error.response?.data?.message || error.message || "Unable to create session");
+    } finally {
+      setLoading(false);
     }
 
     setRole("");
@@ -36,18 +55,31 @@ const Dashboard = () => {
     fetchSessions();
   };
 
+  const logout = () => {
+    localStorage.removeItem("token");
+    navigate("/login");
+  };
+
   useEffect(() => {
     fetchSessions();
   }, []);
 
   return (
-    <div className="max-w-6xl mx-auto">
-      {/* Header */}
-      <div className="mb-8">
-        <h1 className="text-3xl font-bold">Dashboard</h1>
-        <p className="text-gray-500 mt-1">
-          Manage your interview preparation sessions
-        </p>
+    <div className="max-w-6xl  mx-auto">
+      {/* Headeqr */}
+      <div className="mb-8  flex justify-between items-center">
+        <div>
+          <h1 className="text-3xl font-bold">Dashboard</h1>
+          <p className="text-gray-500 mt-1">
+            Manage your interview preparation sessions
+          </p>
+        </div>
+        <button
+          onClick={logout}
+          className="bg-red-500 text-white px-4 py-2 rounded hover:bg-red-600 transition"
+        >
+          Logout
+        </button>
       </div>
 
       {/* Create Session Card */}
@@ -70,13 +102,21 @@ const Dashboard = () => {
           />
 
           <button
+            type="button"
             onClick={createSession}
-            className="bg-orange-500 text-white px-6 py-3 rounded-lg hover:bg-orange-600 transition cursor-pointer"
+            disabled={loading}
+            className="bg-orange-500 text-white px-6 py-3 rounded-lg hover:bg-orange-600 transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            + Create
+            {loading ? "Creating..." : "+ Create"}
           </button>
         </div>
       </div>
+
+      {error && (
+        <div className="mb-4 p-4 rounded-lg bg-red-50 text-red-700 border border-red-200">
+          {error}
+        </div>
+      )}
 
       {/* Sessions */}
       {sessions.length === 0 ? (
